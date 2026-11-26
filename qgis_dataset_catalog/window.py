@@ -633,7 +633,7 @@ class CatalogWindow(QDialog):
                 self.message(f"Saved report to {path}")
                 return
             try:
-                count = add_layers(path, title)
+                count = add_layers(path, title, legend=payload.get('legend'))
             except (OSError, ValueError):
                 count = 0
             self.message(f"Added {count} layer(s). Saved to {path}" if count else

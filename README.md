@@ -6,7 +6,7 @@ Africa-focused datasets for climate, environment, water, agriculture, and geolog
 
 Requires QGIS 3.40 or newer in the 3.x or 4.x series, an internet connection, and a Lenga Maps account. You can create your account in the plugin.
 
-1. Download `lenga-maps-qgis-1.0.1.zip` from the [GitHub release](https://github.com/mulengachilufya/lenga-maps-qgis-plugin-database/releases/latest).
+1. Download `lenga-maps-qgis-1.0.2.zip` from the [GitHub release](https://github.com/mulengachilufya/lenga-maps-qgis-plugin-database/releases/latest).
 2. In QGIS, open **Plugins → Manage and Install Plugins → Install from ZIP**. Select the ZIP and click **Install Plugin**.
 3. Open **Plugins → Lenga Maps → Lenga Maps** and sign in or create an account. The plugin connects to [Lenga Maps](https://www.lengamaps.com).
 

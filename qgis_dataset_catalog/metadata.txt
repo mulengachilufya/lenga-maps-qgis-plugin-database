@@ -1,7 +1,7 @@
 [general]
 name=Lenga Maps
 description=Africa-focused datasets for climate, environment, water, agriculture, and geology.
-version=1.0.1
+version=1.0.2
 qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
 author=Mulenga Chilufya
@@ -13,6 +13,6 @@ repository=https://github.com/mulengachilufya/lenga-maps-qgis-plugin-database
 tracker=https://github.com/mulengachilufya/lenga-maps-qgis-plugin-database/issues
 license=GPL-2.0-or-later
 tags=africa,climate,environment,water,agriculture,geology
-changelog=Match the live website catalog, add reports and continental bundles, and verify downloads before loading.
+changelog=Match the live website catalog, verify downloads, and apply the website land-cover legend.
 experimental=False
 hasProcessingProvider=False

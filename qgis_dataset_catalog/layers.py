@@ -5,7 +5,11 @@ import re
 from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
-from qgis.core import QgsProject, QgsProviderRegistry, QgsProviderSublayerDetails
+from qgis.PyQt.QtGui import QColor
+from qgis.core import (
+    QgsPalettedRasterRenderer, QgsProject, QgsProviderRegistry,
+    QgsProviderSublayerDetails, QgsRasterLayer,
+)
 
 
 VECTOR = {".gpkg", ".shp", ".geojson", ".json", ".kml", ".gml", ".fgb", ".parquet"}
@@ -49,7 +53,7 @@ def layer_sources(path):
         raise ValueError("Invalid ZIP file") from error
 
 
-def add_layers(path, title):
+def add_layers(path, title, legend=None):
     project = QgsProject.instance()
     registry = QgsProviderRegistry.instance()
     options = QgsProviderSublayerDetails.LayerOptions(project.transformContext())
@@ -65,6 +69,14 @@ def add_layers(path, title):
             if layer and layer.isValid():
                 layer.setName(f"{title} — {layer.name()}" if layer.name() else title)
                 layers.append(layer)
+    if legend:
+        classes = [
+            QgsPalettedRasterRenderer.Class(item["value"], QColor(item["color"]), item["label"])
+            for item in legend
+        ]
+        for layer in layers:
+            if isinstance(layer, QgsRasterLayer) and layer.bandCount() == 1:
+                layer.setRenderer(QgsPalettedRasterRenderer(layer.dataProvider(), 1, classes))
     if len(layers) == 1:
         project.addMapLayer(layers[0])
     elif layers:
