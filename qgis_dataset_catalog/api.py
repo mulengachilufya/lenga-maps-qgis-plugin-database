@@ -29,9 +29,11 @@ class Request(QObject):
     progress = pyqtSignal("qint64", "qint64")
     limit = 8 * 1024 * 1024
 
-    def __init__(self, parent, url, data=None, token="", destination=None):
+    def __init__(self, parent, url, data=None, token="", destination=None, expected_bytes=None):
         super().__init__(parent)
         self.file = QSaveFile(destination) if destination else None
+        self.expected_bytes = expected_bytes
+        self.bytes_written = 0
         self.buffer = bytearray()
         self.local_error = ""
         if self.file and not self.file.open(QIODevice.OpenModeFlag.WriteOnly):
@@ -76,10 +78,13 @@ class Request(QObject):
         if not content or self.local_error:
             return
         if self.file and 200 <= self.status() < 300:
-            if self.file.write(content) != len(content):
+            written = self.file.write(content)
+            if written != len(content):
                 self.local_error = self.file.errorString()
                 if not self.reply.isFinished():
                     self.reply.abort()
+            else:
+                self.bytes_written += written
         elif len(self.buffer) + len(content) > self.limit:
             self.local_error = "The service returned a response that is too large."
             if not self.reply.isFinished():
@@ -98,6 +103,9 @@ class Request(QObject):
         if not error and not 200 <= status < 300:
             error = f"The service returned unexpected HTTP status {status}."
         if self.file:
+            if not error and (not self.bytes_written or (
+                    self.expected_bytes is not None and self.bytes_written != self.expected_bytes)):
+                error = "The download was incomplete. Please try again."
             if error:
                 self.file.cancelWriting()
             elif not self.file.commit():

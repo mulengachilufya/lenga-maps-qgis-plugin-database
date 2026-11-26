@@ -173,6 +173,9 @@ class CatalogWindow(QDialog):
         self.description.setTextFormat(Qt.TextFormat.PlainText)
         self.description.setWordWrap(True)
         details.addWidget(self.description)
+        self.details_button = self.button("Dataset details", self.show_details)
+        self.details_button.hide()
+        details.addWidget(self.details_button)
         self.region = QComboBox()
         self.region.setAccessibleName("Filter files by country")
         self.region.currentIndexChanged.connect(self.show_files)
@@ -421,9 +424,9 @@ class CatalogWindow(QDialog):
                 after()
         self.send("refresh", refreshed, data={"refresh_token": self.session["refresh_token"]})
 
-    def start_request(self, url, completed, *, data=None, token="", destination=None):
+    def start_request(self, url, completed, *, data=None, token="", destination=None, expected_bytes=None):
         try:
-            request = Request(self, url, data, token, destination)
+            request = Request(self, url, data, token, destination, expected_bytes)
         except OSError as error:
             self.message(str(error))
             return
@@ -506,11 +509,26 @@ class CatalogWindow(QDialog):
         item = self.file_list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
+    def show_details(self):
+        dataset = self.current_dataset()
+        if not dataset:
+            return
+        facts = [f'{fact["label"]} · {fact["value"]}' for fact in dataset.get("facts", [])]
+        text = "\n\n".join(part for part in (
+            dataset["description"], "\n".join(facts), dataset.get("note"), dataset.get("source"),
+        ) if part)
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle(dataset["name"])
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(text)
+        dialog.exec()
+
     def select_dataset(self, *_):
         dataset = self.current_dataset()
         self.files = []
         self.region.clear()
         self.show_files()
+        self.details_button.setVisible(bool(dataset and (dataset.get("facts") or dataset.get("note"))))
         if not dataset:
             self.description.setText("Choose a dataset.")
             return
@@ -521,8 +539,8 @@ class CatalogWindow(QDialog):
         self.files = payload["files"]
         self.region.blockSignals(True)
         self.region.clear()
-        self.region.addItem("All countries", "")
-        for country in sorted({file["country"] for file in self.files}):
+        self.region.addItem("All files", "")
+        for country in sorted({file.get("region") or file["country"] for file in self.files}, key=str.casefold):
             self.region.addItem(country, country)
         self.region.blockSignals(False)
         self.show_files()
@@ -533,9 +551,10 @@ class CatalogWindow(QDialog):
         country = self.region.currentData()
         self.file_list.clear()
         for file in self.files:
-            if country and country != file["country"]:
+            if country and country != (file.get("region") or file["country"]):
                 continue
-            item = QListWidgetItem(f'{file["country"]}  ·  {file["label"]}\n'
+            region = file.get("region") or file["country"]
+            item = QListWidgetItem(f'{region}  ·  {file["label"]}\n'
                                    f'{file["format"]}  ·  {file["size_mb"]:g} MB')
             item.setToolTip(str(file.get("source", "")))
             item.setData(Qt.ItemDataRole.UserRole, file)
@@ -571,33 +590,46 @@ class CatalogWindow(QDialog):
     def download_file(self):
         dataset = self.current_dataset()
         file = self.current_file()
-        safe_name = re.sub(r'[^a-zA-Z0-9 _.()-]', "_", file["name"]).strip(" .")
+        safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", file["name"]).strip(" .")
+        if re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", safe_name.split(".", 1)[0]):
+            safe_name = "_" + safe_name
         if not safe_name or safe_name in (".", ".."):
             self.message("The catalog did not provide a usable file name.")
             return
         folder = self.settings.value(f"{SETTINGS}/last_folder", str(Path.home()), type=str)
         path, _ = QFileDialog.getSaveFileName(self, "Save dataset file", str(Path(folder) / safe_name))
         if path:
-            if Path(path).suffix.lower() != Path(safe_name).suffix.lower():
-                self.message(f'Keep the original file extension ({Path(safe_name).suffix}).')
+            suffix = Path(safe_name).suffix
+            if not Path(path).suffix:
+                path += suffix
+                if Path(path).exists() and QMessageBox.question(
+                        self, "Replace existing file?", f"{Path(path).name} already exists. Replace it?"
+                ) != QMessageBox.StandardButton.Yes:
+                    return
+            if Path(path).suffix.lower() != suffix.lower():
+                self.message(f"Keep the original file extension ({suffix}).")
                 return
             self.settings.setValue(f"{SETTINGS}/last_folder", str(Path(path).parent))
             self.send("download", lambda payload: self.fetch_file(payload, path, dataset["name"]),
                       data={"dataset": dataset["id"], "file": file["id"]}, protected=True)
 
     def fetch_file(self, payload, path, title):
+        sidecar_path = path + ".aux.xml"
         try:
             url = service_url(str(payload.get("download_url", "")))
+            sidecar = service_url(payload["sidecar_url"]) if payload.get("sidecar_url") else None
         except ValueError:
             self.message("The catalog returned an invalid download link.")
             return
+        if sidecar is None and Path(path).suffix.lower() in {".tif", ".tiff"} and Path(sidecar_path).exists():
+            self.message("This filename already has raster metadata. Choose a different filename to keep it separate.")
+            return
 
-        def saved(_payload, error, _status):
+        def add_download(_payload, error, _status):
             if error:
-                self.message(error)
+                self.message(f"Raster saved to {path}. Its classification file failed to download. {error}")
                 return
-            suffix = Path(path).suffix.lower()
-            if suffix == ".pdf":
+            if Path(path).suffix.lower() == ".pdf":
                 self.message(f"Saved report to {path}")
                 return
             try:
@@ -607,7 +639,16 @@ class CatalogWindow(QDialog):
             self.message(f"Added {count} layer(s). Saved to {path}" if count else
                          f"Saved to {path}. QGIS could not open a supported layer in this file.")
 
-        self.start_request(url, saved, destination=path)
+        def saved(data, error, status):
+            if error:
+                self.message(error)
+            elif sidecar is not None:
+                self.start_request(sidecar, add_download, destination=sidecar_path,
+                                   expected_bytes=payload.get("sidecar_bytes"))
+            else:
+                add_download(data, "", status)
+
+        self.start_request(url, saved, destination=path, expected_bytes=payload.get("bytes"))
 
     def update_progress(self, received, total):
         if total > 0:
