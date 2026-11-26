@@ -1,0 +1,68 @@
+name: Publish QGIS release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag, for example v1.0.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: qgis-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Package the tagged plugin
+        shell: bash
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git switch --detach "refs/tags/$RELEASE_TAG"
+          export ZIP_PATH="$RUNNER_TEMP/lenga-maps-qgis-${RELEASE_TAG#v}.zip"
+          python3 - <<'PY'
+          import configparser
+          import os
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          root = Path("qgis_dataset_catalog")
+          metadata = configparser.ConfigParser()
+          metadata.read(root / "metadata.txt", encoding="utf-8")
+          assert metadata["general"]["version"] == os.environ["RELEASE_TAG"][1:]
+          with ZipFile(os.environ["ZIP_PATH"], "w", ZIP_DEFLATED) as archive:
+              for source in sorted(root.iterdir()):
+                  if source.is_file() and (source.suffix == ".py" or source.name == "metadata.txt"):
+                      archive.writestr(source.as_posix(), source.read_bytes())
+              for name in ("LICENSE", "README.md"):
+                  archive.writestr(f"{root}/{name}", Path(name).read_bytes())
+          with ZipFile(os.environ["ZIP_PATH"]) as archive:
+              assert archive.testzip() is None
+          PY
+          printf 'ZIP_PATH=%s\n' "$ZIP_PATH" >> "$GITHUB_ENV"
+      - name: Attach the installer to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ZIP_PATH" --repo "$GITHUB_REPOSITORY"
+            gh release edit "$RELEASE_TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" "$ZIP_PATH" --verify-tag --latest \
+              --repo "$GITHUB_REPOSITORY" --title "Lenga Maps for QGIS ${RELEASE_TAG#v}" \
+              --notes "To install, download the ZIP below. In QGIS, open Plugins → Manage and Install Plugins → Install from ZIP."
+          fi
