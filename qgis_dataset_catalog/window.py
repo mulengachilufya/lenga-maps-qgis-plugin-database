@@ -385,7 +385,7 @@ class CatalogWindow(QDialog):
                 self.message("The saved sign-in could not be removed or revoked. Please sign in and retry.")
             else:
                 self.message("Signed out of QGIS. The server could not confirm session revocation." if error else "Signed out.")
-        token = self.session.get("access_token", "")
+        token = self.session.get("access_token")
         self.start_request(service_url(f"{self.base}/logout"), done, data={}, token=token)
 
     def send(self, action, completed, *, data=None, protected=False, query=None, retry=True):
@@ -400,7 +400,7 @@ class CatalogWindow(QDialog):
             for key, value in query.items():
                 params.addQueryItem(key, value)
             url.setQuery(params)
-        token = self.session.get("access_token", "") if protected else ""
+        token = self.session.get("access_token") if protected else None
 
         def result(payload, error, status):
             if protected and status == 401 and retry and self.session:
@@ -424,7 +424,7 @@ class CatalogWindow(QDialog):
                 after()
         self.send("refresh", refreshed, data={"refresh_token": self.session["refresh_token"]})
 
-    def start_request(self, url, completed, *, data=None, token="", destination=None, expected_bytes=None):
+    def start_request(self, url, completed, *, data=None, token=None, destination=None, expected_bytes=None):
         try:
             request = Request(self, url, data, token, destination, expected_bytes)
         except OSError as error:

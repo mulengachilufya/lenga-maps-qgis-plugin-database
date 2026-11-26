@@ -29,7 +29,7 @@ class Request(QObject):
     progress = pyqtSignal("qint64", "qint64")
     limit = 8 * 1024 * 1024
 
-    def __init__(self, parent, url, data=None, token="", destination=None, expected_bytes=None):
+    def __init__(self, parent, url, data=None, token=None, destination=None, expected_bytes=None):
         super().__init__(parent)
         self.file = QSaveFile(destination) if destination else None
         self.expected_bytes = expected_bytes
