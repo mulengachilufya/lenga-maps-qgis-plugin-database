@@ -1,0 +1,18 @@
+[general]
+name=Lenga Maps
+description=Africa-focused datasets for climate, environment, water, agriculture, and geology.
+version=1.0.0
+qgisMinimumVersion=3.40
+qgisMaximumVersion=4.99
+author=Lenga Maps
+email=support@lengamaps.com
+about=Browse Lenga Maps datasets, choose your free datasets, and add raster and vector files to your project. Requires a Lenga Maps account and internet access. Choose three free datasets or activate a paid pass on the website. Signup sends your name, email, password, country, and sector to Lenga Maps.
+category=Web
+homepage=https://github.com/mulengachilufya/lenga-maps-qgis-plugin-database#readme
+repository=https://github.com/mulengachilufya/lenga-maps-qgis-plugin-database
+tracker=https://github.com/mulengachilufya/lenga-maps-qgis-plugin-database/issues
+license=GPL-2.0-or-later
+tags=africa,climate,environment,water,agriculture,geology
+changelog=First public release.
+experimental=False
+hasProcessingProvider=False
