@@ -148,10 +148,9 @@ class CatalogWindow(QDialog):
         self.account_status = QLabel()
         self.account_status.setTextFormat(Qt.TextFormat.PlainText)
         account_row.addWidget(self.account_status, 1)
-        self.refresh = self.button("Refresh access", self.refresh_catalog)
-        self.checkout = self.button("Get a pass", self.begin_checkout)
+        self.refresh = self.button("Refresh", self.refresh_catalog)
         self.logout = self.button("Sign out", self.sign_out)
-        for button in (self.refresh, self.checkout, self.logout):
+        for button in (self.refresh, self.logout):
             account_row.addWidget(button)
         layout.addLayout(account_row)
 
@@ -184,9 +183,7 @@ class CatalogWindow(QDialog):
         self.file_list.currentItemChanged.connect(self.update_buttons)
         details.addWidget(self.file_list, 1)
         row = QHBoxLayout()
-        self.pick = self.button("Use a free pick", self.pick_dataset)
         self.download = self.button("Download and add", self.download_file)
-        row.addWidget(self.pick)
         row.addWidget(self.download)
         details.addLayout(row)
         self.datasets = []
@@ -217,7 +214,6 @@ class CatalogWindow(QDialog):
         for sector in payload["sectors"]:
             if isinstance(sector, dict) and isinstance(sector.get("value"), str):
                 self.sector.addItem(str(sector.get("label", sector["value"])), sector["value"])
-        self.checkout.setText(str(payload.get("pass_label", "Get a pass")))
         self.reconnect.hide()
         self.submit.setEnabled(True)
         if not self.session:
@@ -256,16 +252,12 @@ class CatalogWindow(QDialog):
     def open_page(self, key):
         self.open_site_path(self.info.get(key, ""))
 
-    def open_site_path(self, path, *, allow_handoff=False):
+    def open_site_path(self, path):
         if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "\\" in path:
             self.message("This page is unavailable.")
             return False
         base = service_url(self.base)
         target = QUrl(path)
-        fragment = target.fragment()
-        if target.hasFragment() and (not allow_handoff or not re.fullmatch(r"[A-Za-z0-9_-]+", fragment)):
-            self.message("The checkout link was invalid.")
-            return False
         target.setFragment(None)
         try:
             url = service_url(base.resolved(target).toString())
@@ -275,22 +267,10 @@ class CatalogWindow(QDialog):
         if (url.scheme(), url.host(), url.port()) != (base.scheme(), base.host(), base.port()):
             self.message("This page is unavailable.")
             return False
-        if fragment:
-            url.setFragment(fragment)
         if not QDesktopServices.openUrl(url):
             self.message("Could not open your web browser.")
             return False
         return True
-
-    def begin_checkout(self):
-        if self.info.get("checkout_handoff"):
-            self.send("checkout", self.checkout_ready, data={}, protected=True)
-        elif self.open_site_path(self.info.get("checkout_path", "")):
-            self.message("Use Refresh access here after your website pass activates.")
-
-    def checkout_ready(self, payload):
-        if self.open_site_path(payload.get("path", ""), allow_handoff=True):
-            self.message("Continue in your browser. After your pass activates, click Refresh access.")
 
     def toggle_signup(self):
         self.auth_error.clear()
@@ -462,11 +442,7 @@ class CatalogWindow(QDialog):
 
     def set_account(self, payload):
         self.account = payload["account"]
-        state = self.account["state"]
-        access = (f'{self.account["left"]} free picks left' if state == "free"
-                  else f"{state.title()} access")
-        self.account_status.setText(f'{self.account["email"]}  ·  {access}')
-        self.checkout.setVisible(state == "free")
+        self.account_status.setText(self.account["email"])
         self.pages.setCurrentWidget(self.catalog_page)
         self.update_buttons()
 
@@ -485,13 +461,7 @@ class CatalogWindow(QDialog):
         for dataset in self.datasets:
             if term not in " ".join(dataset.get(key, "") for key in ("name", "category", "description")).casefold():
                 continue
-            if dataset["id"] in self.account.get("picks", []):
-                suffix = "  ·  Free pick"
-            elif dataset["id"] not in self.account.get("allowed", []):
-                suffix = "  ·  Locked"
-            else:
-                suffix = ""
-            item = QListWidgetItem(dataset["name"] + suffix)
+            item = QListWidgetItem(dataset["name"])
             item.setData(Qt.ItemDataRole.UserRole, dataset)
             self.dataset_list.addItem(item)
             if current and dataset["id"] == current["id"]:
@@ -564,28 +534,10 @@ class CatalogWindow(QDialog):
         self.update_buttons()
 
     def update_buttons(self, *_):
-        dataset = self.current_dataset()
-        allowed = bool(dataset and dataset["id"] in self.account.get("allowed", []))
-        self.pick.setEnabled(bool(dataset and self.files and not allowed and dataset.get("pickable")
-                                  and self.account.get("state") == "free" and self.account.get("left", 0)))
         file = self.current_file()
         report = file and Path(file["name"]).suffix.lower() == ".pdf"
         self.download.setText("Download PDF" if report else "Download and add")
-        self.download.setEnabled(bool(allowed and file))
-
-    def pick_dataset(self):
-        dataset = self.current_dataset()
-        answer = QMessageBox.question(self, "Confirm free pick",
-                                      f'Use one of your three permanent free picks for {dataset["name"]}?')
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-
-        def picked(payload):
-            self.set_account(payload)
-            self.show_datasets()
-            self.message(f'{dataset["name"]} is now in your free picks.')
-
-        self.send("pick", picked, data={"dataset": dataset["id"]}, protected=True)
+        self.download.setEnabled(bool(file))
 
     def download_file(self):
         dataset = self.current_dataset()
