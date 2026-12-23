@@ -19,6 +19,31 @@ from .session_store import SessionStore
 
 DEFAULT_SERVICE = "https://www.lengamaps.com/api/qgis/v1"
 SETTINGS = "lenga_maps_qgis"
+FREE_SIGN_IN = "Every dataset is free. All you need is a free Lenga Maps account."
+FREE_SIGN_UP = "Your account is free. No payment and no card. It gives you every dataset, with no download limit."
+# QGIS would stop responding while it reads a larger archive without unpacking it.
+LARGEST_ARCHIVE = 1024 * 1024 * 1024
+
+
+def clean_dataset(item):
+    """One catalog entry with every field the window reads, or None if it cannot be used."""
+    if not isinstance(item, dict) or not item.get("id") or not item.get("name"):
+        return None
+    result = {key: str(item.get(key) or "") for key in ("id", "name", "category", "description", "source", "note")}
+    result["facts"] = item["facts"] if isinstance(item.get("facts"), list) else []
+    return result
+
+
+def clean_file(item):
+    """One file entry with every field the window reads, or None if it cannot be used."""
+    if not isinstance(item, dict) or not item.get("id") or not item.get("name"):
+        return None
+    result = {key: str(item.get(key) or "") for key in ("id", "name", "country", "region", "format", "label", "source")}
+    result["country"] = result["country"] or "Other"
+    result["label"] = result["label"] or result["name"]
+    size = item.get("size_mb")
+    result["size_mb"] = size if isinstance(size, (int, float)) else 0
+    return result
 
 
 class CatalogWindow(QDialog):
@@ -83,6 +108,13 @@ class CatalogWindow(QDialog):
         self.auth_page = QWidget()
         self.pages.addWidget(self.auth_page)
         layout = QVBoxLayout(self.auth_page)
+        self.free_note = QLabel(FREE_SIGN_IN)
+        self.free_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.free_note.setWordWrap(True)
+        font = self.free_note.font()
+        font.setBold(True)
+        self.free_note.setFont(font)
+        layout.addWidget(self.free_note)
         self.auth_hint = QLabel()
         self.auth_hint.setWordWrap(True)
         layout.addWidget(self.auth_hint)
@@ -125,7 +157,7 @@ class CatalogWindow(QDialog):
 
         actions = QHBoxLayout()
         self.submit = self.button("Sign in", self.submit_auth)
-        self.switch = self.button("Create an account", self.toggle_signup)
+        self.switch = self.button("Create a free account", self.toggle_signup)
         self.reconnect = self.button("Retry connection", self.connect_service)
         for button in (self.submit, self.switch, self.reconnect):
             actions.addWidget(button)
@@ -276,8 +308,9 @@ class CatalogWindow(QDialog):
         self.auth_error.clear()
         self.signing_up = not self.signing_up
         self.signup_fields.setVisible(self.signing_up)
-        self.submit.setText("Create account" if self.signing_up else "Sign in")
-        self.switch.setText("Back to sign in" if self.signing_up else "Create an account")
+        self.free_note.setText(FREE_SIGN_UP if self.signing_up else FREE_SIGN_IN)
+        self.submit.setText("Create free account" if self.signing_up else "Sign in")
+        self.switch.setText("Back to sign in" if self.signing_up else "Create a free account")
 
     def submit_auth(self):
         if not self.info:
@@ -389,6 +422,8 @@ class CatalogWindow(QDialog):
             if status == 401 and (protected or action == "refresh"):
                 self.return_to_sign_in()
             if error:
+                if action == "signup" and status == 409 and self.signing_up:
+                    self.toggle_signup()
                 if action == "refresh" and not self.session and status != 401:
                     self.reconnect.show()
                 self.message(error if status != 404 or action != "info" else
@@ -441,13 +476,16 @@ class CatalogWindow(QDialog):
         self.send("catalog", self.loaded_catalog, protected=True)
 
     def set_account(self, payload):
-        self.account = payload["account"]
-        self.account_status.setText(self.account["email"])
+        account = payload.get("account")
+        self.account = account if isinstance(account, dict) else {}
+        self.account_status.setText(f'{self.account.get("email") or "Signed in"}  ·  Every dataset is free')
         self.pages.setCurrentWidget(self.catalog_page)
         self.update_buttons()
 
     def loaded_catalog(self, payload):
-        self.datasets = sorted(payload["datasets"], key=lambda item: item["name"].casefold())
+        # The website decides what is listed, so datasets added there appear here without a plugin update.
+        self.datasets = sorted((item for item in map(clean_dataset, payload.get("datasets") or []) if item),
+                               key=lambda item: item["name"].casefold())
         self.show_datasets()
         if self.current_dataset():
             self.select_dataset()
@@ -459,7 +497,7 @@ class CatalogWindow(QDialog):
         self.dataset_list.blockSignals(True)
         self.dataset_list.clear()
         for dataset in self.datasets:
-            if term not in " ".join(dataset.get(key, "") for key in ("name", "category", "description")).casefold():
+            if term not in " ".join(dataset[key] for key in ("name", "category", "description")).casefold():
                 continue
             item = QListWidgetItem(dataset["name"])
             item.setData(Qt.ItemDataRole.UserRole, dataset)
@@ -483,7 +521,8 @@ class CatalogWindow(QDialog):
         dataset = self.current_dataset()
         if not dataset:
             return
-        facts = [f'{fact["label"]} · {fact["value"]}' for fact in dataset.get("facts", [])]
+        facts = [f'{fact["label"]} · {fact["value"]}' for fact in dataset["facts"]
+                 if isinstance(fact, dict) and "label" in fact and "value" in fact]
         text = "\n\n".join(part for part in (
             dataset["description"], "\n".join(facts), dataset.get("note"), dataset.get("source"),
         ) if part)
@@ -506,7 +545,7 @@ class CatalogWindow(QDialog):
         self.send("files", self.loaded_files, query={"dataset": dataset["id"]}, protected=True)
 
     def loaded_files(self, payload):
-        self.files = payload["files"]
+        self.files = [item for item in map(clean_file, payload.get("files") or []) if item]
         self.region.blockSignals(True)
         self.region.clear()
         self.region.addItem("All files", "")
@@ -583,6 +622,9 @@ class CatalogWindow(QDialog):
                 return
             if Path(path).suffix.lower() == ".pdf":
                 self.message(f"Saved report to {path}")
+                return
+            if Path(path).suffix.lower() == ".zip" and Path(path).stat().st_size > LARGEST_ARCHIVE:
+                self.message(f"Saved to {path}. This archive is very large, so unzip it first and then drag the file into QGIS.")
                 return
             try:
                 count = add_layers(path, title, legend=payload.get('legend'))

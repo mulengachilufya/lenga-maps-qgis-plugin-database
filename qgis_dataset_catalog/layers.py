@@ -35,7 +35,7 @@ def layer_sources(path):
                 kind = member.suffix.lower()
                 if kind not in VECTOR | RASTER or member.name.casefold().endswith("-metadata.json"):
                     continue
-                source = (f"/vsizip/{{{Path(path).as_posix()}}}/{entry.filename}", kind)
+                source = (f"/vsizip/{Path(path).as_posix()}/{entry.filename}", kind)
                 variant = BOUNDARY_VARIANT.fullmatch(member.stem)
                 if variant and kind in {".shp", ".geojson", ".kml"}:
                     # geoBoundaries archives can contain equivalent Shapefile and GeoJSON
@@ -64,6 +64,10 @@ def add_layers(path, title, legend=None):
         if provider is None:
             continue
         details = provider.querySublayers(source)
+        if not details and source.startswith("/vsizip/"):
+            # Braces mark the archive when a folder name also ends in ".zip". Rasters do not open with them.
+            archive = Path(path).as_posix()
+            details = provider.querySublayers(source.replace(archive, f"{{{archive}}}", 1))
         for detail in details:
             layer = detail.toLayer(options)
             if layer and layer.isValid():
